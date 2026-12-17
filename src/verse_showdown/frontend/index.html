@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Play a solo round of Verse Showdown.">
+  <title>Verse Showdown</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Verse Showdown</h1>
+      <p class="quiet">Solo practice · American Standard Version</p>
+      <div id="account" hidden>
+        <span id="player-name"></span>
+        <button class="subtle" id="logout" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <section id="authentication" hidden aria-labelledby="auth-title">
+      <h2 id="auth-title">Sign in to play</h2>
+      <form id="auth-form" method="post">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required
+               maxlength="32" pattern="[A-Za-z0-9_]{3,32}">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password"
+               required maxlength="128">
+        <div class="actions">
+          <button type="submit" value="login">Sign in</button>
+          <button class="subtle" type="submit" value="signup">Create account</button>
+          <button id="sso" class="subtle" type="button" hidden>Single sign-on</button>
+        </div>
+        <p class="quiet">New accounts need a password of at least 15 characters.</p>
+      </form>
+    </section>
+
+    <section id="setup" hidden aria-labelledby="setup-title">
+      <h2 id="setup-title">Start a game</h2>
+      <form id="setup-form" method="post">
+        <label for="section">Bible section</label>
+        <select id="section"></select>
+        <div class="actions"><button type="submit">Play five rounds</button></div>
+      </form>
+    </section>
+
+    <section id="game" hidden aria-labelledby="round-title">
+      <h2 id="round-title" tabindex="-1"></h2>
+      <p id="game-score" class="quiet"></p>
+      <blockquote id="clue"></blockquote>
+      <form id="guess-form" method="post">
+        <label for="reference">Where is this verse?</label>
+        <input id="reference" name="reference" placeholder="John 3:16" autocomplete="off"
+               maxlength="80" aria-describedby="preview">
+        <p id="preview" class="quiet" aria-live="polite"></p>
+        <div class="actions">
+          <button type="submit">Submit guess</button>
+          <button class="subtle" id="check-reference" type="button">Check reference</button>
+          <button class="subtle" id="pass" type="button">Pass</button>
+        </div>
+      </form>
+      <div id="result" hidden aria-live="polite">
+        <h3 id="answer"></h3>
+        <p id="breakdown"></p>
+        <div id="esv-reference" hidden>
+          <div class="actions">
+            <a id="esv-link" target="_blank" rel="noopener noreferrer">Read at ESV.org</a>
+            <button class="subtle" id="esv-toggle" type="button" aria-controls="esv-passage"
+                    aria-expanded="false" hidden>Show ESV text</button>
+          </div>
+          <p id="esv-status" class="quiet"></p>
+          <figure id="esv-passage" hidden>
+            <blockquote id="esv-text"></blockquote>
+            <figcaption class="quiet">
+              English Standard Version (ESV) · <a href="/esv-attribution">Copyright</a>
+            </figcaption>
+          </figure>
+        </div>
+        <button id="next" type="button">Next round</button>
+      </div>
+    </section>
+
+    <p id="status" role="status" aria-live="polite">Loading the game…</p>
+  </main>
+</body>
+</html>

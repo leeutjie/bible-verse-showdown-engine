@@ -1,0 +1,72 @@
+x-app: &app
+  image: verse-showdown:local
+  build: .
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment: &app-env
+    VERSE_DATABASE_URL: "postgresql+psycopg://verse_showdown:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD}@db/verse_showdown"
+    VERSE_REDIS_URL: redis://redis:6379/0
+    VERSE_SESSION_SECRET: "${VERSE_SESSION_SECRET:?Set VERSE_SESSION_SECRET}"
+    VERSE_ORIGIN: "${VERSE_ORIGIN:-http://localhost:8000}"
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: verse_showdown
+      POSTGRES_PASSWORD: "${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}"
+      POSTGRES_APP_PASSWORD: "${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD}"
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./deploy/init-postgres.sh:/docker-entrypoint-initdb.d/01-app.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d verse_showdown"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    networks: [backend]
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    networks: [backend]
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+
+  app:
+    <<: *app
+    environment:
+      <<: *app-env
+      VERSE_OIDC_ISSUER: "${VERSE_OIDC_ISSUER:-}"
+      VERSE_OIDC_CLIENT_ID: "${VERSE_OIDC_CLIENT_ID:-}"
+      VERSE_OIDC_CLIENT_SECRET: "${VERSE_OIDC_CLIENT_SECRET:-}"
+      VERSE_ESV_API_KEY: "${VERSE_ESV_API_KEY:-}"
+      VERSE_ESV_COPYRIGHT_NOTICE: "${VERSE_ESV_COPYRIGHT_NOTICE:-}"
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks: [backend, default]
+
+networks:
+  backend:
+    internal: true
+
+volumes:
+  database:

@@ -1,0 +1,56 @@
+from urllib.parse import urlsplit
+
+from pydantic import SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="VERSE_", extra="ignore", env_ignore_empty=True)
+
+    database_url: SecretStr
+    redis_url: SecretStr
+    session_secret: SecretStr
+    origin: str = "http://localhost:8000"
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: SecretStr | None = None
+    esv_api_key: SecretStr | None = None
+    esv_copyright_notice: str = ""
+
+    @model_validator(mode="after")
+    def validate_configuration(self) -> Settings:
+        origin = urlsplit(self.origin)
+        if (
+            origin.scheme not in {"http", "https"}
+            or not origin.hostname
+            or origin.username is not None
+            or origin.path
+            or origin.query
+            or origin.fragment
+            or origin.netloc != origin.netloc.lower()
+        ):
+            raise ValueError("VERSE_ORIGIN must be an exact browser origin with no trailing slash")
+        if origin.scheme == "http" and origin.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("HTTPS is required outside loopback development")
+        if len(self.session_secret.get_secret_value()) < 32:
+            raise ValueError("VERSE_SESSION_SECRET must contain at least 32 characters")
+        oidc_fields = (self.oidc_issuer, self.oidc_client_id, self.oidc_client_secret)
+        if any(oidc_fields) and not all(oidc_fields):
+            raise ValueError("Configure all three OIDC settings together")
+        if self.oidc_issuer:
+            issuer = urlsplit(self.oidc_issuer)
+            if (
+                issuer.scheme != "https"
+                or not issuer.hostname
+                or issuer.username is not None
+                or issuer.query
+                or issuer.fragment
+            ):
+                raise ValueError("VERSE_OIDC_ISSUER must be an HTTPS issuer URL")
+        if self.esv_api_key is not None and not self.esv_copyright_notice.strip():
+            raise ValueError("Set VERSE_ESV_COPYRIGHT_NOTICE to Crossway's required notice")
+        return self
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.origin.startswith("https://")
