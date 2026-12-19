@@ -40,4 +40,5 @@ blockquote { font: 1.26rem/1.5 Georgia, serif; border-left: 3px solid #809d79; m
 #esv-passage { margin: 1rem 0; }
 #esv-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 #status { min-height: 1.5rem; color: #80322a; }
+#clue { white-space: pre-wrap; }
 @media (max-width: 30rem) { main { padding-top: 1.25rem; } }

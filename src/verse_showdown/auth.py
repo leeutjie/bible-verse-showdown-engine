@@ -18,12 +18,12 @@ from .security import (
     Db,
     Player,
     check_password,
+    clear_session_cookie,
     digest,
     issue_session,
     limit_auth,
     rate_limit,
     revoke_session,
-    session_cookie,
 )
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -34,26 +34,53 @@ class Credentials(BaseModel):
     password: SecretStr = Field(min_length=1, max_length=128)
 
 
-class Signup(Credentials):
-    password: SecretStr = Field(min_length=15, max_length=128)
-
-
 class Profile(BaseModel):
     id: str
     display_name: str
+    is_admin: bool
 
 
 def profile(account: Account) -> Profile:
-    return Profile(id=account.id, display_name=account.display_name)
+    """Build the public profile for an account.
+
+    Args:
+        account: Stored account record.
+
+    Returns:
+        The account identifier, display name, and administrative access.
+    """
+    return Profile(id=account.id, display_name=account.display_name, is_admin=account.is_admin)
 
 
 @router.get("/options")
 def options(request: Request) -> dict[str, bool]:
+    """Report which sign-in methods are available.
+
+    Args:
+        request: Request with access to the configured OIDC client.
+
+    Returns:
+        Whether single sign-on is enabled.
+    """
     return {"sso": request.app.state.oauth is not None}
 
 
 @router.post("/signup", status_code=201, dependencies=[Depends(limit_auth)])
-def signup(body: Signup, request: Request, response: Response, db: Db) -> Profile:
+def signup(body: Credentials, request: Request, response: Response, db: Db) -> Profile:
+    """Create a local account and sign the player in.
+
+    Args:
+        body: Username and password to register.
+        request: Incoming request, which may carry an existing session.
+        response: Response to receive the session cookie.
+        db: Request-scoped database session.
+
+    Returns:
+        The newly created account's public profile.
+
+    Raises:
+        HTTPException: If the username is unavailable.
+    """
     account = Account(
         id=uuid4().hex,
         username=body.username.lower(),
@@ -63,18 +90,34 @@ def signup(body: Signup, request: Request, response: Response, db: Db) -> Profil
     db.add(account)
     try:
         db.flush()
+        result = profile(account)
         issue_session(request, response, db, account)
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Username is unavailable.") from None
-    return profile(account)
+    return result
 
 
 @router.post("/login", dependencies=[Depends(limit_auth)])
 def login(body: Credentials, request: Request, response: Response, db: Db) -> Profile:
+    """Verify local credentials and issue a fresh session.
+
+    Args:
+        body: Username and password to verify.
+        request: Incoming request used for rate limiting and session rotation.
+        response: Response to receive the session cookie.
+        db: Request-scoped database session.
+
+    Returns:
+        The authenticated account's public profile.
+
+    Raises:
+        HTTPException: If authentication fails or the login rate limiter denies access.
+    """
     username = body.username.lower()
     rate_limit(request, "username", username, 10, 60)
-    account = db.exec(select(Account).where(Account.username == username)).one_or_none()
+    query = select(Account).where(Account.username == username)
+    account = db.exec(query).one_or_none()
     password_hash = account.password_hash if account and account.password_hash else DUMMY_HASH
     password = body.password.get_secret_value()
     if (
@@ -83,35 +126,64 @@ def login(body: Credentials, request: Request, response: Response, db: Db) -> Pr
         or account.password_hash is None
     ):
         raise HTTPException(401, "Invalid username or password.")
-    if HASHER.check_needs_rehash(account.password_hash):
-        account.password_hash = HASHER.hash(password)
+    replacement_hash = HASHER.hash(password) if HASHER.check_needs_rehash(password_hash) else None
+    account = db.exec(
+        query.with_for_update().execution_options(populate_existing=True)
+    ).one_or_none()
+    if account is None or account.password_hash != password_hash:
+        raise HTTPException(401, "Invalid username or password.")
+    if replacement_hash is not None:
+        account.password_hash = replacement_hash
+    result = profile(account)
     issue_session(request, response, db, account)
-    return profile(account)
+    return result
 
 
 @router.post("/logout", status_code=204)
 def logout(request: Request, response: Response, db: Db) -> None:
+    """Revoke the current session and clear its cookie.
+
+    Args:
+        request: Incoming request carrying the session cookie.
+        response: Response used to remove the browser cookie.
+        db: Request-scoped database session.
+    """
     revoke_session(request, db)
     db.commit()
-    response.delete_cookie(
-        session_cookie(request),
-        httponly=True,
-        secure=request.app.state.settings.secure_cookies,
-        samesite="lax",
-    )
+    clear_session_cookie(request, response)
 
 
 @router.get("/me")
 def me(account: Player) -> Profile:
+    """Return the signed-in player's public profile.
+
+    Args:
+        account: Account resolved from the caller's session cookie.
+
+    Returns:
+        The player's account identifier, display name, and administrative access.
+    """
     return profile(account)
 
 
 @router.post("/sso", dependencies=[Depends(limit_auth)])
 async def sso(request: Request):
+    """Start OpenID Connect sign-in for the browser.
+
+    Args:
+        request: Incoming request whose session holds the authorization state.
+
+    Returns:
+        The provider's authorization URL.
+
+    Raises:
+        HTTPException: If single sign-on is disabled or the provider is unavailable.
+    """
     oauth = request.app.state.oauth
     if oauth is None:
         raise HTTPException(404, "Single sign-on is unavailable.")
     try:
+        # Keep the redirect URI registered with existing providers across API versions.
         redirect = await oauth.authorize_redirect(
             request, f"{request.app.state.settings.origin}/api/auth/sso/callback"
         )
@@ -121,9 +193,19 @@ async def sso(request: Request):
 
 
 def complete_sso(request: Request, identity: str, name: str) -> RedirectResponse:
+    """Find or create the local account for a verified external identity.
+
+    Args:
+        request: Incoming request used to rotate the application session.
+        identity: Digest of the verified issuer and subject.
+        name: Display name to store when creating an account.
+
+    Returns:
+        A redirect to the frontend with the application session cookie.
+    """
     response = RedirectResponse("/", status_code=303)
     with Session(request.app.state.database) as db:
-        query = select(Account).where(Account.oidc_identity == identity)
+        query = select(Account).where(Account.oidc_identity == identity).with_for_update()
         account = db.exec(query).one_or_none()
         if account is None:
             account = Account(id=uuid4().hex, oidc_identity=identity, display_name=name)
@@ -132,13 +214,26 @@ def complete_sso(request: Request, identity: str, name: str) -> RedirectResponse
                 db.flush()
             except IntegrityError:
                 db.rollback()
-                account = db.exec(query).one()
+                account = db.exec(query).one_or_none()
+                if account is None:
+                    raise HTTPException(409, "Please start single sign-on again.") from None
         issue_session(request, response, db, account)
     return response
 
 
 @router.get("/sso/callback", dependencies=[Depends(limit_auth)])
 async def sso_callback(request: Request):
+    """Complete sign-in after the provider redirects back.
+
+    Args:
+        request: Provider callback carrying an authorization code and state.
+
+    Returns:
+        A redirect to the frontend with the application session cookie.
+
+    Raises:
+        HTTPException: If single sign-on is disabled or identity verification fails.
+    """
     oauth = request.app.state.oauth
     if oauth is None:
         raise HTTPException(404, "Single sign-on is unavailable.")

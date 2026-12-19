@@ -35,6 +35,8 @@ __pycache__/
 .coverage
 coverage.xml
 dist/
+node_modules/
+*.tsbuildinfo
 .env
 .env.*
 !.env.example

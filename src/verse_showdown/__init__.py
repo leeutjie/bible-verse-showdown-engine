@@ -1,1 +1,1 @@
-"""Verse Showdown."""
+"""Bible Verse Showdown."""

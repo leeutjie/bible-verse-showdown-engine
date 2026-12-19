@@ -19,6 +19,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_configuration(self) -> Settings:
+        """Validate the application origin, signing secret, and provider settings.
+
+        Returns:
+            The validated settings instance.
+
+        Raises:
+            ValueError: If an origin, credential set, or required copyright notice is invalid.
+        """
         origin = urlsplit(self.origin)
         if (
             origin.scheme not in {"http", "https"}
@@ -53,4 +61,9 @@ class Settings(BaseSettings):
 
     @property
     def secure_cookies(self) -> bool:
+        """Report whether the configured origin uses HTTPS.
+
+        Returns:
+            True when cookies should have the Secure attribute.
+        """
         return self.origin.startswith("https://")

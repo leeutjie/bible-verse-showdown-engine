@@ -4,7 +4,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-RULESET = "asv-playtest-1"
+RULESET = "asv-playtest-2"
+MAX_CLUE_VERSES = 10
+MAX_HINT_STEPS = 2
+HINT_PENALTY = 100
 PARALLEL_RANGES = ((("Matthew", 13, 3, 9), ("Mark", 4, 3, 9), ("Luke", 8, 5, 8)),)
 
 
@@ -15,6 +18,11 @@ class Reference:
     verse: int | None = None
 
     def __str__(self) -> str:
+        """Format a book, chapter, or verse reference.
+
+        Returns:
+            The canonical book name with whichever chapter and verse were supplied.
+        """
         if self.chapter is None:
             return self.book
         chapter = f"{self.book} {self.chapter}"
@@ -31,6 +39,11 @@ class Points:
 
     @property
     def total(self) -> int:
+        """Add the scoring components for a guess.
+
+        Returns:
+            The score before any hint penalty.
+        """
         return self.book + self.chapter + self.verse + self.related
 
 
@@ -66,6 +79,15 @@ class Corpus:
     }
 
     def __init__(self, path: Path):
+        """Load an ASV text file and index verses in canonical order.
+
+        Args:
+            path: Path to the two-header, tab-separated verse file.
+
+        Raises:
+            OSError: If the corpus file cannot be read.
+            ValueError: If a verse record is malformed or a reference is duplicated.
+        """
         self.text: dict[Reference, str] = {}
         self.by_book: dict[str, list[Reference]] = {}
         self.chapters: dict[tuple[str, int], list[Reference]] = {}
@@ -105,6 +127,17 @@ class Corpus:
         self.names.update({"psalms": "Psalm", "jn": "John", "song of songs": "Song of Solomon"})
 
     def parse(self, text: str) -> Reference | None:
+        """Resolve a guess without filling in omitted reference parts.
+
+        Args:
+            text: Book name, chapter, full reference, or accepted shorthand.
+
+        Returns:
+            The canonical reference, or None for a blank guess.
+
+        Raises:
+            ValueError: If the reference is malformed, ambiguous, or absent from the corpus.
+        """
         cleaned = " ".join(text.lower().replace(".", " ").replace(",", " ").split())
         if not cleaned:
             return None
@@ -143,7 +176,37 @@ class Corpus:
             raise ValueError("That verse is outside the chapter or absent from this edition.")
         return reference
 
+    def clue_verses(self, target: Reference, limit: int, step: int) -> list[Reference]:
+        """Expand a target into a contiguous clue within its chapter.
+
+        Args:
+            target: Complete reference to a verse in the corpus.
+            limit: Maximum number of verses requested for the clue.
+            step: Number of hints used, with zero returning the target alone.
+
+        Returns:
+            The target and neighboring verses in canonical order.
+        """
+        chapter = self.chapters[(target.book, target.chapter)]
+        size = min(len(chapter), limit, MAX_CLUE_VERSES, 1 + 4 * step)
+        position = chapter.index(target)
+        start = min(max(0, position - (size - 1) // 2), len(chapter) - size)
+        return chapter[start : start + size]
+
     def draw(self, section: str, count: int, rng: random.Random) -> list[str]:
+        """Draw distinct verses by choosing a book and then a verse.
+
+        Args:
+            section: Identifier of the eligible collection of books.
+            count: Number of verses to draw, within the size of the collection.
+            rng: Random generator used to choose books and verses.
+
+        Returns:
+            Formatted verse references in draw order.
+
+        Raises:
+            ValueError: If the section is unknown.
+        """
         if section not in self.sections:
             raise ValueError("Choose a valid Bible section.")
         candidates = {book: list(self.by_book[book]) for book in self.sections[section]}
@@ -156,11 +219,31 @@ class Corpus:
                 del candidates[book]
         return result
 
-    def score(self, target: Reference, guess: Reference | None, section: str) -> Points:
+    def score(
+        self,
+        target: Reference,
+        guess: Reference | None,
+        section: str,
+        *,
+        allow_identical_text: bool = True,
+    ) -> Points:
+        """Score a guess against the committed target before hint deductions.
+
+        Args:
+            target: Complete reference to the answer.
+            guess: Valid full or partial reference, or None for a pass.
+            section: Collection that determines eligibility for alternate answers and
+                related-book credit.
+            allow_identical_text: Whether verses with identical text earn exact credit.
+
+        Returns:
+            The book, chapter, verse, and related-passage points.
+        """
         if guess is None:
             return Points(reason="Pass")
         if guess == target or (
-            guess.verse is not None
+            allow_identical_text
+            and guess.verse is not None
             and guess.book in self.sections[section]
             and guess in self.by_text[self.text[target]]
         ):
@@ -191,6 +274,15 @@ class Corpus:
 
 
 def in_ranges(reference: Reference, passages: tuple[tuple[str, int, int, int], ...]) -> bool:
+    """Check whether a complete reference falls inside any passage range.
+
+    Args:
+        reference: Reference to check.
+        passages: Inclusive ranges as book, chapter, first verse, and last verse.
+
+    Returns:
+        True if the reference supplies a verse inside one of the ranges.
+    """
     return reference.verse is not None and any(
         reference.book == book and reference.chapter == chapter and first <= reference.verse <= last
         for book, chapter, first, last in passages

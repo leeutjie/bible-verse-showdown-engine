@@ -1,3 +1,10 @@
+FROM node:22-bookworm-slim AS web
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend ./
+RUN npm run build
+
 FROM python:3.14-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.17 /uv /bin/uv
 WORKDIR /app
@@ -11,6 +18,7 @@ FROM python:3.14-slim
 WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY --from=build /app/.venv /app/.venv
+COPY --from=web /web/dist /app/.venv/lib/python3.14/site-packages/verse_showdown/web
 COPY alembic.ini ./
 COPY migrations ./migrations
 USER 10001:10001

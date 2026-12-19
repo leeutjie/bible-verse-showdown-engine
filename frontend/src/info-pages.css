@@ -1,0 +1,21 @@
+.info-page {
+  display: grid;
+  gap: 1.4rem;
+  max-width: 50rem;
+  margin-inline: auto;
+}
+
+.info-heading, .info-credit { display: grid; gap: 0.45rem; }
+.info-heading { gap: 0.9rem; }
+.info-heading p, .info-list { max-width: var(--reading-width); }
+
+.info-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 1rem;
+}
+
+.info-facts dt { font-weight: 650; }
+.info-facts dd { margin: 0; }
+.info-list { margin: 0; padding-inline-start: 1.35rem; }
+.info-list > li + li { margin-block-start: 0.65rem; }

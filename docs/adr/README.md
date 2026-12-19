@@ -18,5 +18,13 @@
 | [ADR-0013](ADR-0013.md) | Compare solo players using a volume-adjusted rank | Proposed |
 | [ADR-0014](ADR-0014.md) | Scaffold FastAPI, PostgreSQL, Redis and the solo playtest | Accepted |
 | [ADR-0015](ADR-0015.md) | Show ESV references after scoring an ASV round | Accepted |
+| [ADR-0016](ADR-0016.md) | Add chapter-bounded verse hints to solo practice | Accepted |
+| [ADR-0017](ADR-0017.md) | Allow short passwords at local signup | Accepted |
+| [ADR-0018](ADR-0018.md) | Build the browser app with React, TypeScript and Vite | Accepted |
+| [ADR-0019](ADR-0019.md) | Keep authentication and account lifecycle in FastAPI | Accepted |
+| [ADR-0020](ADR-0020.md) | Reveal fuzzy matches after quote-round guesses lock | Accepted for playtesting |
+| [ADR-0021](ADR-0021.md) | Use light and dark playtest palettes based on device preference | Palettes accepted for playtesting. Preference rules updated in [ADR-0022](ADR-0022.md). |
+| [ADR-0022](ADR-0022.md) | Let players switch between light and dark mode | Accepted |
+| [ADR-0023](ADR-0023.md) | Version the HTTP API and make it discoverable | Accepted |
 
 Use [ADR-0000](ADR-0000.md) for the naming, status and supersession rules. This index shows current status, including any later acceptance or supersession.

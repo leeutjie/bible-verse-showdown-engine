@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Play a solo round of Verse Showdown.">
-  <title>Verse Showdown</title>
+  <meta name="description" content="Play a solo round of Bible Verse Showdown.">
+  <title>Bible Verse Showdown</title>
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/app.js" defer></script>
 </head>
 <body>
   <main>
     <header>
-      <h1>Verse Showdown</h1>
+      <h1>Bible Verse Showdown</h1>
       <p class="quiet">Solo practice · American Standard Version</p>
       <div id="account" hidden>
         <span id="player-name"></span>
@@ -33,7 +33,6 @@
           <button class="subtle" type="submit" value="signup">Create account</button>
           <button id="sso" class="subtle" type="button" hidden>Single sign-on</button>
         </div>
-        <p class="quiet">New accounts need a password of at least 15 characters.</p>
       </form>
     </section>
 
@@ -42,6 +41,8 @@
       <form id="setup-form" method="post">
         <label for="section">Bible section</label>
         <select id="section"></select>
+        <label for="verse-limit">Maximum verses per clue</label>
+        <input id="verse-limit" type="number" min="1" max="10" step="1" value="10" required>
         <div class="actions"><button type="submit">Play five rounds</button></div>
       </form>
     </section>
@@ -50,6 +51,10 @@
       <h2 id="round-title" tabindex="-1"></h2>
       <p id="game-score" class="quiet"></p>
       <blockquote id="clue"></blockquote>
+      <div id="hint-controls" class="actions" hidden>
+        <button id="expand-clue" class="subtle" type="button">Add context (−100 points)</button>
+        <span id="hint-status" class="quiet" aria-live="polite"></span>
+      </div>
       <form id="guess-form" method="post">
         <label for="reference">Where is this verse?</label>
         <input id="reference" name="reference" placeholder="John 3:16" autocomplete="off"

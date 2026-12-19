@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    """Create the account, session, and solo game tables and indexes."""
     op.create_table(
         "account",
         sa.Column("id", sa.String(32), primary_key=True),
@@ -39,6 +40,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drop the solo game, session, and account tables in dependency order."""
     op.drop_table("sologame")
     op.drop_table("loginsession")
     op.drop_table("account")

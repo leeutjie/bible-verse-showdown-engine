@@ -1,17 +1,46 @@
-# bible-verse-showdown-api
+# Bible Verse Showdown
 An engine for playing a Bible verse game with your friends! 
 
 ## Run the playtest
 
-The temporary browser UI offers five-round ASV solo practice, ESV references after the reveal, username/password accounts and optional OpenID Connect sign-in. Use Docker Compose from the repository root.
+The browser app offers five-round ASV solo practice, resumable games, and multiplayer quote rooms. Sign in with a username and password or a configured OpenID Connect provider. The public [How to Play guide](http://localhost:8000/how-to-play) explains both modes and scoring. [About](http://localhost:8000/about) includes API information and copyright. Use Docker Compose from the repository root.
 
 1. Copy `.env.example` to `.env` and set unique values for `POSTGRES_ADMIN_PASSWORD`, `POSTGRES_APP_PASSWORD` and `VERSE_SESSION_SECRET`. Generate a fresh hexadecimal value for each with `python -c "import secrets; print(secrets.token_hex(32))"`.
 2. Run `docker compose up --build`. Compose starts PostgreSQL and Redis, applies Alembic migrations and starts the app.
-3. Open [http://localhost:8000](http://localhost:8000). The API contract is at [http://localhost:8000/openapi.json](http://localhost:8000/openapi.json).
+3. Open [Bible Verse Showdown](http://localhost:8000). Use [Swagger UI](http://localhost:8000/docs) to try API requests, [ReDoc](http://localhost:8000/redoc) to browse the reference, or download the [OpenAPI schema](http://localhost:8000/openapi.json). The docs pages load their viewer assets from external CDNs.
+
+Set **Maximum verses per clue** when starting a solo game. Each round starts with one verse. **Add context** expands the clue within its chapter up to twice, costs 100 points each time, and respects the selected limit of 1–10 verses.
 
 For OIDC, register an application with your provider. Add `VERSE_OIDC_ISSUER`, `VERSE_OIDC_CLIENT_ID` and `VERSE_OIDC_CLIENT_SECRET` to `.env` and register the exact callback `<VERSE_ORIGIN>/api/auth/sso/callback`. The provider needs to support OpenID Connect and authorization code with PKCE. The UI shows the sign-in button when all three settings are configured. Local accounts use usernames. Adding email verification, recovery and account linking would be separate work.
 
 Compose binds the web application to loopback and keeps the database and Redis on an internal network. For a shared deployment, set `VERSE_ORIGIN` to the HTTPS origin and configure TLS and trusted proxy handling at the ingress. The app uses secure cookies for HTTPS origins. It rejects off-origin writes and does not trust proxy addresses by default. Configure only the specific ingress as a trusted proxy if client-IP rate limits need forwarded addresses.
+
+## Multiplayer
+
+Open **Multiplayer**, create a room and share the join code with signed-in players. Enter the quote once the group is ready. Players on the roster submit a Bible reference and can change it until the host locks guesses. **Reveal** shows the ASV candidates with match scores, the selected reference and the round standings. The highest-ranked candidate is the scoring target and is fixed when guessing opens. A broad quote with more than 50 matches needs a longer excerpt. [Quote round decision](docs/adr/ADR-0020.md)
+
+## API clients
+
+Use `/api/v1` as the base path. `GET /api/v1/meta` reports the active API version. The [OpenAPI schema](http://localhost:8000/openapi.json) describes the versioned endpoints, and the earlier `/api/*` paths continue to work for compatibility. [API versioning decision](docs/adr/ADR-0023.md)
+
+To use protected endpoints from a script, sign in via `POST /api/v1/auth/login` with the username and password as JSON and keep the returned session cookie in your HTTP client. Send that cookie on protected requests. For writes, send `Origin` set to the deployment's `VERSE_ORIGIN` value, such as `http://localhost:8000` in local development. Browser integrations use the app's origin. OpenID Connect provider registrations still use `/api/auth/sso/callback`.
+
+## Profiles and moderation
+
+Players can permanently delete their profile after signing in again if their session is older than 15 minutes. A deployment operator can grant or revoke administrator permissions for an existing account. Use the account ID from `/api/v1/auth/me` for the intended account.
+
+```sh
+docker compose exec app python -m verse_showdown.accounts grant-admin ACCOUNT_ID
+docker compose exec app python -m verse_showdown.accounts revoke-admin ACCOUNT_ID
+```
+
+Role changes revoke the account's current sessions. Sign in again after a grant to use the admin panel. Administrators can block or unblock players and can delete a player account after verifying the player's request. Blocking immediately revokes the player's current sessions. Deletion clears app account data, owned games and quote-room contributions. [Account lifecycle decision](docs/adr/ADR-0019.md)
+
+## Frontend development and hosting
+
+Docker builds the React app with Node 22 and serves it through FastAPI. The [frontend ADR](docs/adr/ADR-0018.md) records the framework comparison and an AWS Lightsail deployment path, with Supabase Free as an optional PostgreSQL host for a playtest. The app also needs Redis. The browser connects to FastAPI even when the database is hosted separately.
+
+For frontend development, set `VERSE_ORIGIN=http://127.0.0.1:5173` in your local `.env` before starting Compose. Run `npm ci` and `npm run dev` from `frontend/`, then open `http://127.0.0.1:5173`. Vite proxies API traffic locally. Restore `VERSE_ORIGIN=http://localhost:8000` to use the container's own web app on port 8000. For a static production build, run `npm run build` from `frontend/`. An editable Python checkout serves that build when `frontend/dist/` exists. The [theme stylesheet](frontend/src/theme.css) holds the provisional palette.
 
 ## Bible translations
 
@@ -45,7 +74,7 @@ uv run --locked pip-audit --strict --disable-pip --require-hashes -r .venv/audit
 
 API tests apply migrations to a temporary SQLite database by default. CI also supplies PostgreSQL and Redis. Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` to disposable services to run that configuration locally. Dependabot version updates are configured for Python, Actions and container definitions. On GitHub, enable Dependabot alerts and security updates in the repository settings to activate those features.
 
-Hosted multiplayer and the universal solo scoreboard are planned for later releases.
+The engine-selected hosted multiplayer mode and the universal solo scoreboard are planned for later releases.
 
 ## Research and decisions
 

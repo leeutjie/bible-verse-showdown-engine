@@ -49,6 +49,16 @@ class ProviderPassages(BaseModel):
 
 
 def esv_reference(corpus: Corpus, value: str) -> ESVReference | None:
+    """Map a complete ASV reference to an ESV request and reading link.
+
+    Args:
+        corpus: Corpus used to validate the reference and resolve book order.
+        value: Formatted scripture reference.
+
+    Returns:
+        The numeric ESV passage identifier and reading link, or None for an invalid
+        or incomplete reference.
+    """
     try:
         reference = corpus.parse(value)
     except ValueError:
@@ -63,6 +73,14 @@ def esv_reference(corpus: Corpus, value: str) -> ESVReference | None:
 
 
 def reserve_esv_request(request: Request) -> None:
+    """Reserve one lookup within the shared ESV request budget.
+
+    Args:
+        request: Request with access to the Redis quota counter.
+
+    Raises:
+        HTTPException: If Redis is unavailable or a quota window is full.
+    """
     try:
         retry = request.app.state.redis.eval(ESV_QUOTA, 1, ESV_QUOTA_KEY, token_urlsafe(16))
     except RedisError:
@@ -78,6 +96,19 @@ def reserve_esv_request(request: Request) -> None:
 
 
 def fetch_esv(client: Client, reference: ESVReference, key: str) -> ESVPassage:
+    """Fetch one ESV verse and verify the returned reference.
+
+    Args:
+        client: HTTP client for the Crossway passage endpoint.
+        reference: Exact verse identifier and reading link.
+        key: Server-side Crossway API credential.
+
+    Returns:
+        The passage with publisher attribution and its ESV.org link.
+
+    Raises:
+        HTTPException: If the provider is unavailable or the exact verse is missing.
+    """
     try:
         response = client.get(
             ESV_TEXT_URL,

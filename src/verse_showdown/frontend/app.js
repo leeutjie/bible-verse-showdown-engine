@@ -60,6 +60,15 @@ function clearEsvPassage() {
   toggle.textContent = "Show ESV text";
 }
 
+function renderClue() {
+  byId("clue").textContent = game.clue.text;
+  byId("hint-controls").hidden = !game.can_expand && !game.hint_penalty;
+  byId("expand-clue").hidden = !game.can_expand;
+  byId("hint-status").textContent = game.hint_penalty
+    ? `Hint penalty: ${game.hint_penalty} points`
+    : "";
+}
+
 function showClue() {
   show("game");
   clearEsvPassage();
@@ -67,7 +76,7 @@ function showClue() {
   byId("guess-form").hidden = false;
   byId("round-title").textContent = `Round ${game.clue.number} of ${game.rounds}`;
   byId("game-score").textContent = `${game.total} points this game`;
-  byId("clue").textContent = game.clue.text;
+  renderClue();
   byId("clue").hidden = false;
   byId("reference").value = "";
   byId("preview").textContent = "";
@@ -86,14 +95,16 @@ function reveal() {
     byId("esv-link").removeAttribute("href");
   }
   byId("guess-form").hidden = true;
+  byId("hint-controls").hidden = true;
   byId("result").hidden = false;
   byId("round-title").textContent = `Round ${result.number} of ${game.rounds}`;
   byId("game-score").textContent = `${game.total} points this game`;
   byId("answer").textContent = `${result.answer} · ${result.total} points`;
   const guess = result.guess ? `Guess: ${result.guess}.` : "Passed.";
   const reason = result.reason ? ` ${result.reason}.` : "";
+  const penalty = result.hint_penalty ? ` Hint penalty: ${result.hint_penalty} points.` : "";
   byId("breakdown").textContent =
-    `${guess} Book ${result.book} · Chapter ${result.chapter} · Verse ${result.verse} · Related ${result.related}.${reason}`;
+    `${guess} Book ${result.book} · Chapter ${result.chapter} · Verse ${result.verse} · Related ${result.related}.${reason}${penalty}`;
   byId("next").textContent = game.clue ? "Next round" : "New game";
   byId("next").focus();
 }
@@ -149,7 +160,10 @@ byId("logout").addEventListener("click", task(async () => {
 }));
 
 byId("setup-form").addEventListener("submit", task(async () => {
-  game = await api("/solo/games", "POST", {section: byId("section").value});
+  game = await api("/solo/games", "POST", {
+    section: byId("section").value,
+    verse_limit: Number(byId("verse-limit").value),
+  });
   localStorage.setItem(gameKey, game.id);
   showClue();
 }));
@@ -170,6 +184,13 @@ async function submit(reference) {
 
 byId("guess-form").addEventListener("submit", task(async () => submit(byId("reference").value)));
 byId("pass").addEventListener("click", task(async () => submit("")));
+byId("expand-clue").addEventListener("click", task(async () => {
+  if (!game?.can_expand) return;
+  const path = `/solo/games/${game.id}/rounds/${game.clue.number}/hints/${game.hint_step + 1}`;
+  game = await api(path, "PUT", {});
+  renderClue();
+  if (!game.can_expand) byId("reference").focus();
+}));
 byId("esv-toggle").addEventListener("click", async () => {
   if (!byId("esv-passage").hidden) {
     clearEsvPassage();

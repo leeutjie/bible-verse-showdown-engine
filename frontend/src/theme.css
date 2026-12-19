@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light;
+
+  /* Adjust paired foreground and background roles together to preserve contrast. */
+  --color-page: #eff1f3;
+  --color-panel: #faf9fa;
+  --color-input: #ffffff;
+  --color-ink: #223843;
+  --color-muted: #3c474f;
+  --color-border: #dbd3d8;
+  --color-input-border: #665b64;
+  --color-primary: #223843;
+  --color-primary-hover: #162831;
+  --color-on-primary: #eff1f3;
+  --color-tint: #dbd3d8;
+  --color-secondary-tint: #d8b4a0;
+  --color-quote: #f2e2d9;
+  --color-quote-rule: #d77a61;
+  --color-focus: #86412e;
+  --color-danger: #963b2c;
+  --color-danger-hover: #782c20;
+  --color-on-danger: #ffffff;
+  --color-danger-tint: #f7e3dd;
+  --color-backdrop: #22384380;
+
+  --font-interface: system-ui, sans-serif;
+  --font-display: Georgia, 'Times New Roman', serif;
+  --radius-card: 1.25rem;
+  --radius-control: 0.55rem;
+  --reading-width: 42rem;
+  --page-width: 70rem;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-page: #323031;
+  --color-panel: #3d3b3c;
+  --color-input: #323031;
+  --color-ink: #f1eee8;
+  --color-muted: #c1bdb3;
+  --color-border: #7f7979;
+  --color-input-border: #a19a99;
+  --color-primary: #e0dcd2;
+  --color-primary-hover: #f1eee8;
+  --color-on-primary: #323031;
+  --color-tint: #494552;
+  --color-secondary-tint: #4b4546;
+  --color-quote: #5f5b6b;
+  --color-quote-rule: #c1bdb3;
+  --color-focus: #eac7b5;
+  --color-danger: #ffb2a3;
+  --color-danger-hover: #ffd0c6;
+  --color-on-danger: #3b2727;
+  --color-danger-tint: #553b3b;
+  --color-backdrop: #181619b3;
+}

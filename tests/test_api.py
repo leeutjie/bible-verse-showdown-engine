@@ -1,5 +1,8 @@
 import os
+import re
+from base64 import b64encode
 from collections import Counter
+from hashlib import sha256
 from time import time
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
@@ -36,18 +39,41 @@ with_esv = pytest.mark.parametrize(
 
 class RateStore:
     def __init__(self):
+        """Initialize empty counters for the fake Redis store."""
         self.counts = Counter()
 
     def eval(self, _script, _count, key, lifetime):
+        """Increment a test rate counter and return its configured window.
+
+        Args:
+            _script: Lua command ignored by the test store.
+            _count: Redis key count ignored by the test store.
+            key: Counter to increment.
+            lifetime: Window duration to return as the simulated time to live.
+
+        Returns:
+            The updated count and simulated time to live.
+        """
         self.counts[key] += 1
         return self.counts[key], lifetime
 
     def close(self):
+        """Provide the close method expected by application teardown."""
         pass
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch, request):
+    """Start a migrated test app with an isolated rate store.
+
+    Args:
+        tmp_path: Temporary directory for the SQLite fallback.
+        monkeypatch: Fixture that sets the migration database URL.
+        request: Pytest request supplying optional ESV settings.
+
+    Yields:
+        A test client configured with the local browser origin.
+    """
     database = os.environ.get("TEST_DATABASE_URL", f"sqlite:///{tmp_path / 'test.sqlite3'}")
     monkeypatch.setenv("VERSE_DATABASE_URL", database)
     command.upgrade(Config("alembic.ini"), "head")
@@ -66,15 +92,81 @@ def client(tmp_path, monkeypatch, request):
 
 
 def signup(client):
+    """Register a unique test account and keep its authenticated cookies.
+
+    Args:
+        client: Test client that will submit the registration.
+
+    Returns:
+        The generated username.
+    """
     username = f"player_{uuid4().hex[:16]}"
     response = client.post("/api/auth/signup", json={"username": username, "password": PASSWORD})
     assert response.status_code == 201, response.text
     return username
 
 
+def test_api_docs_browser_policies(client):
+    """Verify both docs can load their viewer without changing the game policy."""
+    swagger = client.get("/docs")
+    redoc = client.get("/redoc")
+    schema = client.get("/openapi.json")
+    assert swagger.status_code == redoc.status_code == schema.status_code == 200
+    assert "url: '/openapi.json'" in swagger.text
+    assert '<redoc spec-url="/openapi.json">' in redoc.text
+    assert {"/docs", "/redoc"}.isdisjoint(schema.json()["paths"])
+
+    swagger_policy = swagger.headers["Content-Security-Policy"]
+    initializer = swagger.content.split(b"<script>", 1)[1].split(b"</script>", 1)[0]
+    initializer_hash = b64encode(sha256(initializer).digest()).decode("ascii")
+    assert f"'sha256-{initializer_hash}'" in swagger_policy
+    assert "swagger-ui-bundle.js" in swagger_policy
+    assert "swagger-ui.css" in swagger_policy
+
+    redoc_policy = redoc.headers["Content-Security-Policy"]
+    assert "redoc.standalone.js; style-src 'self' 'unsafe-inline'" in redoc_policy
+    assert "worker-src blob:" in redoc_policy
+    game_policy = client.get("/").headers["Content-Security-Policy"]
+    assert swagger_policy.startswith(f"{game_policy}; ")
+    assert redoc_policy.startswith(f"{game_policy}; ")
+    assert schema.headers["Content-Security-Policy"] == game_policy
+    assert "cdn.jsdelivr.net" not in game_policy
+
+
+def test_v1_metadata_and_aliases(client):
+    """Advertise v1 and keep legacy routes on the same guarded application session."""
+    schema = client.get("/openapi.json").json()
+    assert schema["info"]["version"] == "v1"
+    assert all(path.startswith("/api/v1/") for path in schema["paths"])
+    assert "/api/v1/auth/sso/callback" in schema["paths"]
+    assert "/api/v1/auth/me" in schema["paths"]
+    metadata = client.get("/api/v1/meta")
+    assert metadata.json() == {"api_version": "v1", "esv_attribution_available": False}
+    assert metadata.headers["Cache-Control"] == "no-store"
+    assert client.get("/api/v2/solo/sections").status_code == 404
+
+    credentials = {"username": f"player_{uuid4().hex[:16]}", "password": PASSWORD}
+    assert (
+        client.post(
+            "/api/v1/auth/signup", json=credentials, headers={"Origin": "https://other.test"}
+        ).status_code
+        == 403
+    )
+    assert client.post("/api/v1/auth/signup", json=credentials).status_code == 201
+    legacy_profile = client.get("/api/auth/me")
+    assert legacy_profile.status_code == 200
+    assert client.get("/api/v1/auth/me").json() == legacy_profile.json()
+    assert client.post("/api/auth/logout", json={}).status_code == 204
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
 def test_account_flow_and_session_revocation(client):
-    assert client.get("/").status_code == 200
-    assert client.get("/assets/app.js").status_code == 200
+    """Verify signup, login, session rotation, and logout revoke the expected tokens."""
+    page = client.get("/")
+    assert page.status_code == 200
+    script = re.search(r'<script[^>]*\bsrc="(/assets/[^\"]+\.js)"', page.text)
+    assert script is not None
+    assert client.get(script[1]).status_code == 200
     assert client.get("/healthz").json() == {"status": "ok"}
     assert client.get("/openapi.json").status_code == 200
     assert client.get("/api/auth/me").status_code == 401
@@ -112,6 +204,7 @@ def test_account_flow_and_session_revocation(client):
 
 
 def test_rejects_cross_origin_large_requests_and_does_not_echo_passwords(client):
+    """Verify browser request guards and password redaction in validation errors."""
     assert (
         client.post(
             "/api/auth/logout", json={}, headers={"Origin": "https://other.test"}
@@ -119,27 +212,52 @@ def test_rejects_cross_origin_large_requests_and_does_not_echo_passwords(client)
         == 403
     )
     assert client.post("/api/auth/signup", content=" " * 17_000).status_code == 413
+    oversized_password = "test-password-" * 12
     response = client.post(
-        "/api/auth/signup", json={"username": "test", "password": "short_secret"}
+        "/api/auth/signup", json={"username": "test", "password": oversized_password}
     )
     assert response.status_code == 422
-    assert "short_secret" not in response.text
+    assert oversized_password not in response.text
+
+
+def test_signup_and_login_accept_a_one_character_password(client):
+    """Verify signup and login accept short passwords and reject an empty signup password."""
+    username = f"player_{uuid4().hex[:16]}"
+    credentials = {"username": username, "password": "x"}
+    assert client.post("/api/auth/signup", json=credentials | {"password": ""}).status_code == 422
+    assert client.post("/api/auth/signup", json=credentials).status_code == 201
+    assert client.post("/api/auth/logout", json={}).status_code == 204
+    assert client.post("/api/auth/login", json=credentials).status_code == 200
 
 
 def test_redis_limits_and_fail_closed(client, monkeypatch):
-    assert all(client.post("/api/auth/sso", json={}).status_code == 404 for _ in range(25))
-    limited = client.post("/api/auth/sso", json={})
+    """Verify throttling and the service error returned when Redis is unavailable."""
+    assert all(client.post("/api/auth/sso", json={}).status_code == 404 for _ in range(12))
+    assert all(client.post("/api/v1/auth/sso", json={}).status_code == 404 for _ in range(13))
+    limited = client.post("/api/v1/auth/sso", json={})
     assert limited.status_code == 429
     assert limited.headers["Retry-After"] == "60"
 
     def unavailable(*_args):
+        """Simulate a Redis connection failure."""
         raise RedisConnectionError
 
     monkeypatch.setattr(client.app.state.redis, "eval", unavailable)
     assert client.get("/api/solo/sections").status_code == 503
 
 
+def test_v1_shares_the_quote_polling_limit(client):
+    """Use the quote polling budget for GET room state on both API prefixes."""
+    for prefix in ("/api", "/api/v1"):
+        assert client.get(f"{prefix}/quote/rooms/ABCD2345").status_code == 401
+    room_counts = [
+        count for key, count in client.app.state.redis.counts.items() if "quote-state-ip" in key
+    ]
+    assert room_counts == [2]
+
+
 def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
+    """Verify OIDC state and nonce validation and session issuance using a synthetic provider."""
     issuer = "https://id.example.test"
     monkeypatch.setattr(client.app.state.settings, "oidc_issuer", issuer)
     monkeypatch.setattr(client.app.state.settings, "oidc_client_id", "playtest-client")
@@ -159,7 +277,12 @@ def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
     monkeypatch.setattr(client.app.state, "oauth", provider)
 
     def start():
-        response = client.post("/api/auth/sso", json={})
+        """Start test sign-in and extract the provider redirect parameters.
+
+        Returns:
+            The state and nonce from the generated authorization URL.
+        """
+        response = client.post("/api/v1/auth/sso", json={})
         assert response.status_code == 200
         params = parse_qs(urlsplit(response.json()["authorization_url"]).query)
         assert params["code_challenge_method"] == ["S256"]
@@ -167,6 +290,14 @@ def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
         return params["state"][0], params["nonce"][0]
 
     def callback(state):
+        """Simulate the provider redirect without following the frontend redirect.
+
+        Args:
+            state: State parameter to send back to the application.
+
+        Returns:
+            The application's response to the callback.
+        """
         return client.get(
             "/api/auth/sso/callback",
             params={"state": state, "code": "test-code"},
@@ -174,6 +305,14 @@ def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
         )
 
     def token(nonce):
+        """Sign a synthetic provider ID token.
+
+        Args:
+            nonce: Nonce claim to embed in the token.
+
+        Returns:
+            The encoded ID token signed with the test key.
+        """
         return jwt.encode(
             {"alg": "RS256"},
             {
@@ -203,7 +342,36 @@ def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
     assert callback(state).status_code == 400
 
 
+def test_verse_hint_limit_penalty_and_retry(client):
+    """Verify verse caps, persisted hint steps, and one-time penalties on retry."""
+    signup(client)
+    assert client.post("/api/solo/games", json={"verse_limit": 11}).status_code == 422
+    game = client.post("/api/solo/games", json={"verse_limit": 7}).json()
+    path = f"/api/solo/games/{game['id']}"
+    with Session(client.app.state.database) as db:
+        stored = db.get(SoloGame, game["id"])
+        stored.targets = ["John 3:36", *stored.targets[1:]]
+        db.commit()
+
+    first = client.put(f"{path}/rounds/1/hints/1", json={}).json()
+    assert (first["hint_penalty"], len(first["clue"]["text"].splitlines())) == (100, 5)
+    assert client.put(f"{path}/rounds/1/hints/1", json={}).json() == first
+    second = client.put(f"{path}/rounds/1/hints/2", json={}).json()
+    assert (second["hint_penalty"], len(second["clue"]["text"].splitlines())) == (200, 7)
+    assert not second["can_expand"]
+    assert client.get(path).json() == second
+    assert client.put(f"{path}/rounds/1/hints/3", json={}).status_code == 409
+    scored = client.put(f"{path}/rounds/1/guess", json={"reference": "John 3:36"}).json()
+    assert (scored["total"], scored["last_result"]["hint_penalty"], scored["hint_step"]) == (
+        800,
+        200,
+        0,
+    )
+    assert client.put(f"{path}/rounds/1/hints/2", json={}).status_code == 409
+
+
 def test_solo_game_reveal_retry_and_isolation(client):
+    """Verify round scoring, replay handling, and isolation between accounts."""
     signup(client)
     created = client.post("/api/solo/games", json={"section": "gospels"})
     assert created.status_code == 201
@@ -234,11 +402,23 @@ def test_solo_game_reveal_retry_and_isolation(client):
         assert scored.json()["last_result"]["total"] == 0
     assert scored.json()["clue"] is None
     assert client.get(path).json()["total"] == 1000
+    second_game = client.post("/api/solo/games", json={"section": "all"}).json()
+    first_page = client.get("/api/solo/games?limit=1").json()
+    assert first_page["next_offset"] == 1
+    second_page = client.get("/api/solo/games?limit=1&offset=1").json()
+    assert second_page["next_offset"] is None
+    games = {item["id"]: item for item in first_page["games"] + second_page["games"]}
+    assert set(games) == {game_id, second_game["id"]}
+    assert games[game_id]["completed"] == 5
+    assert games[game_id]["total"] == 1000
+    assert set(games[game_id]) == {"id", "section", "ruleset", "rounds", "completed", "total"}
     signup(client)
     assert client.get(path).status_code == 404
+    assert client.get("/api/solo/games").json() == {"games": [], "next_offset": None}
 
 
 def test_real_redis_lua_when_service_is_available():
+    """Verify that Redis increments the rate counter and applies its expiration."""
     url = os.environ.get("TEST_REDIS_URL")
     if not url:
         pytest.skip("Set TEST_REDIS_URL for a real Redis test.")
@@ -253,6 +433,15 @@ def test_real_redis_lua_when_service_is_available():
 
 
 def start_esv_test_round(client, monkeypatch):
+    """Open a game with a fixed sequence of references for ESV testing.
+
+    Args:
+        client: Test client used to register an account and start the game.
+        monkeypatch: Fixture used to replace random verse selection.
+
+    Returns:
+        The API path for the first round.
+    """
     signup(client)
     monkeypatch.setattr(
         client.app.state.corpus,
@@ -264,9 +453,31 @@ def start_esv_test_round(client, monkeypatch):
 
 
 def set_esv_quota(client, monkeypatch, *, retry_after=0, unavailable=False):
+    """Stub the ESV quota while preserving the other request limits.
+
+    Args:
+        client: Test client with the Redis store to patch.
+        monkeypatch: Fixture used to replace the store's eval method.
+        retry_after: Synthetic number of seconds to retry after quota exhaustion.
+        unavailable: Whether the quota lookup should raise a connection error.
+    """
     normal_eval = client.app.state.redis.eval
 
     def eval_script(script, keys, key, *args):
+        """Return the configured ESV quota result or delegate other Redis calls.
+
+        Args:
+            script: Lua script supplied by the application.
+            keys: Number of Redis keys in the call.
+            key: Redis key to inspect.
+            *args: Remaining arguments to pass to the original evaluator.
+
+        Returns:
+            The ESV retry interval or the original evaluator's result.
+
+        Raises:
+            RedisConnectionError: If the ESV counter is configured to be unavailable.
+        """
         if key == ESV_QUOTA_KEY:
             if unavailable:
                 raise RedisConnectionError
@@ -277,6 +488,7 @@ def set_esv_quota(client, monkeypatch, *, retry_after=0, unavailable=False):
 
 
 def test_esv_requires_site_notice_when_configured():
+    """Verify that an ESV API key requires a site attribution notice."""
     with pytest.raises(ValidationError, match="VERSE_ESV_COPYRIGHT_NOTICE"):
         Settings(
             database_url="sqlite://",
@@ -288,6 +500,7 @@ def test_esv_requires_site_notice_when_configured():
 
 
 def test_esv_link_works_without_key(client, monkeypatch):
+    """Verify a revealed answer has an ESV.org link with inline lookup disabled."""
     round_path = start_esv_test_round(client, monkeypatch)
     reveal = client.put(f"{round_path}/guess", json={"reference": "John 3:16"}).json()
     assert reveal["last_result"]["esv_url"] == ESV_URL
@@ -297,9 +510,18 @@ def test_esv_link_works_without_key(client, monkeypatch):
 
 @with_esv
 def test_esv_reference_is_owned_revealed_on_demand_and_never_persisted(client, monkeypatch):
+    """Verify ESV text requires ownership and reveal, and is fetched without persistence."""
     requests = []
 
     def passage(request):
+        """Validate the outgoing ESV request and respond with synthetic passage text.
+
+        Args:
+            request: HTTP request captured by the mock transport.
+
+        Returns:
+            An exact-reference response with a synthetic copyright notice.
+        """
         requests.append(request)
         assert request.url.host == "api.esv.org"
         assert request.url.path == "/v3/passage/text/"
@@ -350,6 +572,7 @@ def test_esv_reference_is_owned_revealed_on_demand_and_never_persisted(client, m
 def test_esv_rejects_other_ranges_empty_passages_and_provider_failures(
     client, monkeypatch, provider_status, provider_body, expected
 ):
+    """Verify that invalid or failed provider responses produce sanitized API errors."""
     round_path = start_esv_test_round(client, monkeypatch)
     assert client.put(f"{round_path}/guess", json={"reference": ""}).status_code == 200
     set_esv_quota(client, monkeypatch)
@@ -364,7 +587,10 @@ def test_esv_rejects_other_ranges_empty_passages_and_provider_failures(
 
 @with_esv
 def test_esv_quota_failures_do_not_call_crossway(client, monkeypatch):
+    """Verify quota exhaustion and Redis errors block upstream ESV requests."""
+
     def unexpected(_):
+        """Fail the test if a blocked request reaches the ESV transport."""
         pytest.fail("ESV request should be blocked by the global quota")
 
     round_path = start_esv_test_round(client, monkeypatch)
@@ -384,6 +610,8 @@ def test_esv_quota_failures_do_not_call_crossway(client, monkeypatch):
 
 @with_esv
 def test_esv_copyright_page_escapes_configured_notice(client):
+    """Verify that the attribution page escapes markup in the configured notice."""
+    assert client.get("/api/v1/meta").json()["esv_attribution_available"] is True
     attribution = client.get("/esv-attribution")
     assert attribution.status_code == 200
     assert "&lt;probe-mark&gt;" in attribution.text
@@ -395,6 +623,7 @@ def test_esv_copyright_page_escapes_configured_notice(client):
     [(60, 0, 60), (1000, 120, 3600), (5000, 7200, 86400)],
 )
 def test_real_redis_esv_limit_when_service_is_available(limit, age_seconds, window_seconds):
+    """Verify each rolling quota and its retry interval against a real Redis service."""
     url = os.environ.get("TEST_REDIS_URL")
     if not url:
         pytest.skip("Set TEST_REDIS_URL for a real Redis test.")
