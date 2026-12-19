@@ -15,6 +15,8 @@ from pydantic import BaseModel
 from redis import Redis
 from sqlmodel import create_engine
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from . import accounts, auth, games, quotes
 from .config import Settings
@@ -162,6 +164,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if config.secure_cookies:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
+
+    app.add_middleware(
+        TrustedHostMiddleware, allowed_hosts=config.allowed_hosts, www_redirect=False
+    )
+    if config.trusted_proxy_ip is not None:
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=[str(config.trusted_proxy_ip)])
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request: Request, error: RequestValidationError):

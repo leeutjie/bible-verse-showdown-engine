@@ -1,0 +1,9 @@
+{
+	servers {
+		strict_sni_host
+	}
+}
+
+https://{$VERSE_PUBLIC_HOST} {
+	reverse_proxy app:8000
+}

@@ -1,6 +1,6 @@
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, model_validator
+from pydantic import IPvAnyAddress, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     redis_url: SecretStr
     session_secret: SecretStr
     origin: str = "http://localhost:8000"
+    trusted_proxy_ip: IPvAnyAddress | None = None
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
     oidc_client_secret: SecretStr | None = None
@@ -31,11 +32,13 @@ class Settings(BaseSettings):
         if (
             origin.scheme not in {"http", "https"}
             or not origin.hostname
+            or "*" in origin.hostname
             or origin.username is not None
             or origin.path
             or origin.query
             or origin.fragment
             or origin.netloc != origin.netloc.lower()
+            or origin.port == 0
         ):
             raise ValueError("VERSE_ORIGIN must be an exact browser origin with no trailing slash")
         if origin.scheme == "http" and origin.hostname not in {"localhost", "127.0.0.1", "::1"}:
@@ -58,6 +61,13 @@ class Settings(BaseSettings):
         if self.esv_api_key is not None and not self.esv_copyright_notice.strip():
             raise ValueError("Set VERSE_ESV_COPYRIGHT_NOTICE to Crossway's required notice")
         return self
+
+    @property
+    def allowed_hosts(self) -> list[str]:
+        if not self.secure_cookies:
+            return ["localhost", "127.0.0.1", "[::1]"]
+        hostname = urlsplit(self.origin).hostname
+        return [f"[{hostname}]" if ":" in hostname else hostname]
 
     @property
     def secure_cookies(self) -> bool:

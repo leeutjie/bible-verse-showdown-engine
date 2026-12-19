@@ -13,7 +13,7 @@ Set **Maximum verses per clue** when starting a solo game. Each round starts wit
 
 For OIDC, register an application with your provider. Add `VERSE_OIDC_ISSUER`, `VERSE_OIDC_CLIENT_ID` and `VERSE_OIDC_CLIENT_SECRET` to `.env` and register the exact callback `<VERSE_ORIGIN>/api/auth/sso/callback`. The provider needs to support OpenID Connect and authorization code with PKCE. The UI shows the sign-in button when all three settings are configured. Local accounts use usernames. Adding email verification, recovery and account linking would be separate work.
 
-Compose binds the web application to loopback and keeps the database and Redis on an internal network. For a shared deployment, set `VERSE_ORIGIN` to the HTTPS origin and configure TLS and trusted proxy handling at the ingress. The app uses secure cookies for HTTPS origins. It rejects off-origin writes and does not trust proxy addresses by default. Configure only the specific ingress as a trusted proxy if client-IP rate limits need forwarded addresses.
+Local Compose binds the web application to loopback and keeps the database and Redis on an internal network. The [production deployment runbook](docs/deployment.md) covers Caddy ingress, CI security checks, and optional AWS releases by image digest. Outside the supplied production overlay, set `VERSE_ORIGIN` to the public HTTPS origin and `VERSE_TRUSTED_PROXY_IP` to the single address of the proxy that sets the forwarded headers. The app uses secure cookies for HTTPS origins, validates the request host, and checks the origin of API writes.
 
 ## Multiplayer
 

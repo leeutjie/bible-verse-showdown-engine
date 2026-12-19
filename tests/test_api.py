@@ -246,6 +246,35 @@ def test_redis_limits_and_fail_closed(client, monkeypatch):
     assert client.get("/api/solo/sections").status_code == 503
 
 
+def test_production_host_and_proxy_trust():
+    origin = "https://play.example.test"
+    proxy_ip = "172.30.80.2"
+    player_ips = ("192.0.2.10", "192.0.2.11")
+    app = create_app(
+        Settings(
+            database_url="sqlite://",
+            redis_url="redis://localhost:6379/0",
+            session_secret=uuid4().hex,
+            origin=origin,
+            trusted_proxy_ip=proxy_ip,
+        )
+    )
+    app.state.redis = RateStore()
+    for address in player_ips:
+        browser = TestClient(app, base_url=origin, client=(proxy_ip, 1234))
+        response = browser.get("/api/v1/meta", headers={"X-Forwarded-For": address})
+        assert response.status_code == 200
+        assert response.headers["Strict-Transport-Security"] == "max-age=31536000"
+
+    other_peer = "172.30.80.3"
+    direct = TestClient(app, base_url=origin, client=(other_peer, 1234))
+    assert direct.get("/healthz", headers={"Host": "unexpected.test"}).status_code == 400
+    assert direct.get("/api/v1/meta", headers={"X-Forwarded-For": player_ips[0]}).status_code == 200
+    assert app.state.redis.counts == {
+        f"verse-showdown:rate:api:{digest(address)}": 1 for address in (*player_ips, other_peer)
+    }
+
+
 def test_v1_shares_the_quote_polling_limit(client):
     """Use the quote polling budget for GET room state on both API prefixes."""
     for prefix in ("/api", "/api/v1"):

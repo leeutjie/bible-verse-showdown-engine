@@ -1,0 +1,56 @@
+x-release: &release
+  image: "${VERSE_IMAGE:?Set VERSE_IMAGE to the release image digest}"
+
+services:
+  db:
+    restart: unless-stopped
+  redis:
+    restart: unless-stopped
+  migrate:
+    <<: *release
+    build: !reset null
+  app:
+    <<: *release
+    build: !reset null
+    restart: unless-stopped
+    environment:
+      VERSE_ORIGIN: "https://${VERSE_PUBLIC_HOST:?Set VERSE_PUBLIC_HOST to the public DNS name}"
+      VERSE_TRUSTED_PROXY_IP: 172.30.80.2
+    ports: !reset []
+    networks: [backend, default, ingress]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request as u;
+          host = os.environ['VERSE_ORIGIN'].removeprefix('https://');
+          u.urlopen(u.Request('http://127.0.0.1:8000/healthz', headers={'Host': host}), timeout=2).close()
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  ingress:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      VERSE_PUBLIC_HOST: "${VERSE_PUBLIC_HOST:?Set VERSE_PUBLIC_HOST to the public DNS name}"
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      ingress:
+        ipv4_address: 172.30.80.2
+
+networks:
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.30.80.0/24
+          ip_range: 172.30.80.128/25
+
+volumes:
+  caddy-data:
+  caddy-config:

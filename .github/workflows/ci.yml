@@ -10,6 +10,25 @@ permissions:
   contents: read
 
 jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history
+        env:
+          GITLEAKS_VERSION: '8.30.1'
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+          printf '%s  %s\n' "$GITLEAKS_SHA256" "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --log-opts=--all --redact=100 --no-banner .
+
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -62,3 +81,103 @@ jobs:
         run: |
           uv export --locked --no-emit-project --format requirements-txt --output-file "$RUNNER_TEMP/verse-requirements.txt"
           uv run --locked pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/verse-requirements.txt"
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSE_IMAGE: verse-showdown:ci
+      VERSE_PUBLIC_HOST: localhost
+    outputs:
+      artifact: ${{ steps.archive.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build release image
+        run: docker build --pull --platform linux/amd64 --tag "$VERSE_IMAGE" .
+      - name: Check runtime user, app permissions and bundled frontend
+        run: >-
+          docker run --rm --entrypoint sh "$VERSE_IMAGE" -ec
+          'test "$(id -u):$(id -g)" = 10001:10001;
+          test ! -w /app;
+          test ! -w /app/migrations;
+          package=/app/.venv/lib/python3.14/site-packages/verse_showdown;
+          test ! -w "$package/app.py";
+          test ! -w "$package";
+          test -s "$package/web/index.html"'
+      - name: Scan the built image
+        env:
+          TRIVY_VERSION: '0.77.0'
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        run: |
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$archive"
+          printf '%s  %s\n' "$TRIVY_SHA256" "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" trivy
+          "$RUNNER_TEMP/trivy" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$VERSE_IMAGE"
+          "$RUNNER_TEMP/trivy" image --scanners secret --exit-code 1 --no-progress "$VERSE_IMAGE"
+      - name: Smoke test the production ingress
+        run: bash deploy/check-ingress.sh
+      - name: Save the scanned image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_RELEASE_ENABLED == 'true'
+        run: docker save "$VERSE_IMAGE" | gzip > "$RUNNER_TEMP/verse-image.tar.gz"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        id: archive
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_RELEASE_ENABLED == 'true'
+        with:
+          name: scanned-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verse-image.tar.gz
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_RELEASE_ENABLED == 'true'
+    needs: [verify, secrets, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.image.outputs.artifact }}
+          path: ${{ runner.temp }}/scanned-image
+      - name: Push the scanned image to ECR
+        id: publish
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AWS_ROLE_ARN: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: bash .github/scripts/publish-image.sh
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy the ECR image by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AWS_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          SSM_INSTANCE_ID: ${{ vars.SSM_INSTANCE_ID }}
+          VERSE_IMAGE: ${{ needs.publish.outputs.image }}
+        run: bash .github/scripts/deploy-image.sh

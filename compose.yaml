@@ -50,6 +50,7 @@ services:
     <<: *app
     environment:
       <<: *app-env
+      VERSE_TRUSTED_PROXY_IP: "${VERSE_TRUSTED_PROXY_IP:-}"
       VERSE_OIDC_ISSUER: "${VERSE_OIDC_ISSUER:-}"
       VERSE_OIDC_CLIENT_ID: "${VERSE_OIDC_CLIENT_ID:-}"
       VERSE_OIDC_CLIENT_SECRET: "${VERSE_OIDC_CLIENT_SECRET:-}"

@@ -41,3 +41,4 @@ node_modules/
 .env.*
 !.env.example
 *.sqlite3
+.deploy.lock

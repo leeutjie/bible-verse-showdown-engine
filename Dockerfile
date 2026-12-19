@@ -16,6 +16,10 @@ RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.14-slim
 WORKDIR /app
+RUN apt-get update \
+ && apt-get upgrade --yes --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/* \
+ && python -m pip uninstall --yes pip
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY --from=build /app/.venv /app/.venv
 COPY --from=web /web/dist /app/.venv/lib/python3.14/site-packages/verse_showdown/web
