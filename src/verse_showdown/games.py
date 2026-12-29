@@ -1,5 +1,6 @@
 from dataclasses import asdict
 from random import SystemRandom
+from time import time
 from typing import Annotated
 from uuid import uuid4
 
@@ -185,6 +186,7 @@ def start_game(body: NewGame, request: Request, db: Db, player: Player) -> GameV
         targets=targets,
         ruleset=RULESET,
         verse_limit=body.verse_limit,
+        started_at=int(time()),
     )
     db.add(game)
     db.commit()
@@ -356,6 +358,8 @@ def submit_guess(
     )
     game.results = [*game.results, result.model_dump()]
     game.hint_step = 0
+    if len(game.results) == len(game.targets):
+        game.completed_at = int(time())
     db.commit()
     db.refresh(game)
     return game_view(game, request)

@@ -1,0 +1,83 @@
+from secrets import choice, randbelow
+
+ADJECTIVES = [
+    "Brave",
+    "Bright",
+    "Cheerful",
+    "Clever",
+    "Daring",
+    "Eager",
+    "Faithful",
+    "Fearless",
+    "Gentle",
+    "Golden",
+    "Grateful",
+    "Happy",
+    "Hopeful",
+    "Humble",
+    "Jolly",
+    "Joyful",
+    "Kind",
+    "Lively",
+    "Loyal",
+    "Merry",
+    "Mighty",
+    "Noble",
+    "Patient",
+    "Peaceful",
+    "Quick",
+    "Radiant",
+    "Ready",
+    "Steadfast",
+    "Sunny",
+    "Swift",
+    "Thankful",
+    "Trusty",
+    "Valiant",
+    "Wise",
+    "Zealous",
+]
+NOUNS = [
+    "Almond",
+    "Camel",
+    "Cedar",
+    "Cymbal",
+    "Donkey",
+    "Dove",
+    "Eagle",
+    "Fig",
+    "Gazelle",
+    "Harp",
+    "Ibex",
+    "Lamb",
+    "Lamp",
+    "Lantern",
+    "Lion",
+    "Locust",
+    "Mustard",
+    "Olive",
+    "Ox",
+    "Palm",
+    "Partridge",
+    "Pomegranate",
+    "Quail",
+    "Raven",
+    "Sandal",
+    "Scribe",
+    "Shepherd",
+    "Sling",
+    "Sparrow",
+    "Stork",
+    "Trumpet",
+    "Vine",
+    "Whale",
+]
+
+
+def random_name() -> str:
+    """Make a player name such as `JoyfulSparrow482`.
+
+    Returns:
+        A name that also satisfies the rules for a chosen username.
+    """
+    return f"{choice(ADJECTIVES)}{choice(NOUNS)}{100 + randbelow(900)}"

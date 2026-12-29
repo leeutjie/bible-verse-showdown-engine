@@ -315,6 +315,7 @@ def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
         assert response.status_code == 200
         params = parse_qs(urlsplit(response.json()["authorization_url"]).query)
         assert params["code_challenge_method"] == ["S256"]
+        assert params["scope"] == ["openid"]
         assert params["redirect_uri"] == [f"{ORIGIN}/api/auth/sso/callback"]
         return params["state"][0], params["nonce"][0]
 
@@ -367,8 +368,15 @@ def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
     exchange.return_value = {"id_token": token(nonce), "access_token": uuid4().hex}
     assert callback(state).status_code == 303
     assert len(exchange.await_args.kwargs["code_verifier"]) >= 43
-    assert client.get("/api/auth/me").json()["display_name"] == "Dana"
+    name = client.get("/api/auth/me").json()["display_name"]
+    assert re.fullmatch(r"([A-Z][a-z]+){2}[1-9][0-9]{2}", name)
     assert callback(state).status_code == 400
+
+    client.cookies.delete("vs_session")
+    state, nonce = start()
+    exchange.return_value = {"id_token": token(nonce), "access_token": uuid4().hex}
+    assert callback(state).status_code == 303
+    assert client.get("/api/auth/me").json()["display_name"] == name
 
 
 def test_verse_hint_limit_penalty_and_retry(client):

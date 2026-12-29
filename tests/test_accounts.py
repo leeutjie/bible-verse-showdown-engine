@@ -1,4 +1,7 @@
-from time import time
+import re
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+from time import sleep, time
 from uuid import uuid4
 
 import pytest
@@ -8,9 +11,11 @@ from sqlmodel import Session, select
 from test_api import ORIGIN, PASSWORD, signup
 from test_api import client as client
 
+from verse_showdown import auth, security
 from verse_showdown.accounts import set_admin
 from verse_showdown.auth import complete_sso
 from verse_showdown.models import Account, LoginSession, ModerationEvent, SoloGame
+from verse_showdown.names import ADJECTIVES, NOUNS
 from verse_showdown.security import SESSION_AGE, digest
 
 
@@ -124,9 +129,92 @@ def test_blocked_oidc_account_cannot_receive_new_session(client):
 
     request = Request({"type": "http", "app": client.app, "headers": []})
     with pytest.raises(HTTPException) as denied:
-        complete_sso(request, identity, "Player")
+        complete_sso(request, identity)
     assert denied.value.status_code == 403
     with Session(client.app.state.database) as db:
         assert (
             db.exec(select(LoginSession).where(LoginSession.account_id == account_id)).all() == []
         )
+
+
+def test_random_name_is_unique_across_every_account(client, monkeypatch):
+    """Give an SSO player another name when a password player already holds the first one."""
+    taken = f"Taken{uuid4().hex[:12]}"
+    free = f"Free{uuid4().hex[:12]}"
+    credentials = {"username": taken, "password": PASSWORD}
+    assert client.post("/api/auth/signup", json=credentials).status_code == 201
+    names = iter([taken, free])
+    monkeypatch.setattr(auth, "random_name", lambda: next(names))
+    identity = digest(uuid4().hex)
+    complete_sso(Request({"type": "http", "app": client.app, "headers": []}), identity)
+    with Session(client.app.state.database) as db:
+        account = db.exec(select(Account).where(Account.oidc_identity == identity)).one()
+        assert (account.display_name, account.username) == (free, free.lower())
+
+    credentials["username"] = free
+    assert client.post("/api/auth/signup", json=credentials).status_code == 409
+    assert client.post("/api/auth/login", json=credentials).status_code == 401
+
+
+def test_every_random_name_is_a_valid_username():
+    longest = f"{max(ADJECTIVES, key=len)}{max(NOUNS, key=len)}999"
+    assert re.fullmatch(r"[a-zA-Z0-9_]{3,32}", longest)
+    assert all(re.fullmatch(r"[A-Z][a-z]+", word) for word in ADJECTIVES + NOUNS)
+
+
+def test_sign_in_lasts_thirty_days(client):
+    signup(client)
+    token = client.cookies.get("vs_session")
+    with Session(client.app.state.database) as db:
+        remaining = db.get(LoginSession, digest(token)).expires_at - int(time())
+    assert 60 * 60 * 24 * 30 - 60 < remaining <= 60 * 60 * 24 * 30
+
+
+def test_a_crowd_shares_two_hashing_slots(monkeypatch):
+    """Keep the number of password hashes in memory at two, however many players sign in."""
+    lock, running, peak = Lock(), 0, 0
+
+    class Hasher:
+        def hash(self, _password):
+            nonlocal running, peak
+            with lock:
+                running += 1
+                peak = max(peak, running)
+            sleep(0.01)
+            with lock:
+                running -= 1
+            return "hash"
+
+        def verify(self, _encoded, password):
+            return bool(self.hash(password))
+
+    monkeypatch.setattr(security, "HASHER", Hasher())
+    with ThreadPoolExecutor(12) as crowd:
+        signups = [crowd.submit(security.hash_password, "x") for _ in range(12)]
+        logins = [crowd.submit(security.check_password, "hash", "x") for _ in range(12)]
+        assert [job.result() for job in signups] == ["hash"] * 12
+        assert all(job.result() for job in logins)
+    assert peak == 2
+
+
+def test_a_game_records_when_it_started_and_finished(client):
+    signup(client)
+    before = int(time())
+    game_id = client.post("/api/solo/games", json={}).json()["id"]
+
+    def dates():
+        with Session(client.app.state.database) as db:
+            game = db.get(SoloGame, game_id)
+            return game.started_at, game.completed_at
+
+    guess = {"reference": "John 3:16"}
+    for number in range(1, 6):
+        started, completed = dates()
+        assert before <= started <= int(time())
+        assert completed is None
+        path = f"/api/solo/games/{game_id}/rounds/{number}/guess"
+        assert client.put(path, json=guess).status_code == 200
+    started, completed = dates()
+    assert started <= completed <= int(time())
+    assert client.put(path, json=guess).status_code == 200
+    assert dates() == (started, completed)

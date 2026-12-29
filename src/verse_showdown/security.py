@@ -1,5 +1,6 @@
 from hashlib import sha256
 from secrets import token_urlsafe
+from threading import BoundedSemaphore
 from time import time
 from typing import Annotated
 
@@ -12,10 +13,13 @@ from sqlmodel import Session, select
 
 from .models import Account, LoginSession
 
-SESSION_AGE = 60 * 60 * 12
+SESSION_AGE = 60 * 60 * 24 * 30
 RECENT_SESSION_AGE = 60 * 15
 HASHER = PasswordHasher(time_cost=2, memory_cost=65536, parallelism=2)
 DUMMY_HASH = HASHER.hash(token_urlsafe())
+# Each hash holds 64 MiB while it runs. Two at a time keeps a crowd signing in at once within a
+# small server's memory. The rest wait their turn for a few milliseconds each.
+HASH_SLOTS = BoundedSemaphore(2)
 RATE_WINDOW = """
 local count = redis.call('INCR', KEYS[1])
 if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
@@ -35,8 +39,21 @@ def digest(value: str) -> str:
     return sha256(value.encode()).hexdigest()
 
 
+def hash_password(password: str) -> str:
+    """Hash a password once a hashing slot is free.
+
+    Args:
+        password: Password submitted by the player.
+
+    Returns:
+        The encoded Argon2 hash to store.
+    """
+    with HASH_SLOTS:
+        return HASHER.hash(password)
+
+
 def check_password(encoded: str, password: str) -> bool:
-    """Verify a password against a stored Argon2 hash.
+    """Verify a password against a stored Argon2 hash once a hashing slot is free.
 
     Args:
         encoded: Encoded Argon2 hash read from storage.
@@ -46,7 +63,8 @@ def check_password(encoded: str, password: str) -> bool:
         True when the password matches, or False for a mismatch or invalid hash.
     """
     try:
-        return HASHER.verify(encoded, password)
+        with HASH_SLOTS:
+            return HASHER.verify(encoded, password)
     except InvalidHashError, VerificationError:
         return False
 
