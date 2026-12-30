@@ -239,6 +239,8 @@ def client_key(request: Request) -> str:
 def limit_api(request: Request) -> None:
     """Enforce the per-client API request budget.
 
+    A client is an address, and a whole group on one Wi-Fi network shares it.
+
     Args:
         request: Incoming API request.
 
@@ -249,7 +251,7 @@ def limit_api(request: Request) -> None:
     if request.method == "GET" and request.url.path.rpartition("/")[0].endswith("/quote/rooms"):
         rate_limit(request, "quote-state-ip", key, 900, 60)
     else:
-        rate_limit(request, "api", key, 180, 60)
+        rate_limit(request, "api", key, 1200, 60)
 
 
 def limit_auth(request: Request) -> None:
@@ -261,4 +263,4 @@ def limit_auth(request: Request) -> None:
     Raises:
         HTTPException: If the request is rate-limited or Redis is unavailable.
     """
-    rate_limit(request, "auth", client_key(request), 25, 60)
+    rate_limit(request, "auth", client_key(request), 120, 60)

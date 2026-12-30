@@ -232,8 +232,8 @@ def test_signup_and_login_accept_a_one_character_password(client):
 
 def test_redis_limits_and_fail_closed(client, monkeypatch):
     """Verify throttling and the service error returned when Redis is unavailable."""
-    assert all(client.post("/api/auth/sso", json={}).status_code == 404 for _ in range(12))
-    assert all(client.post("/api/v1/auth/sso", json={}).status_code == 404 for _ in range(13))
+    assert all(client.post("/api/auth/sso", json={}).status_code == 404 for _ in range(60))
+    assert all(client.post("/api/v1/auth/sso", json={}).status_code == 404 for _ in range(60))
     limited = client.post("/api/v1/auth/sso", json={})
     assert limited.status_code == 429
     assert limited.headers["Retry-After"] == "60"
@@ -291,6 +291,7 @@ def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
     monkeypatch.setattr(client.app.state.settings, "oidc_issuer", issuer)
     monkeypatch.setattr(client.app.state.settings, "oidc_client_id", "playtest-client")
     monkeypatch.setattr(client.app.state.settings, "oidc_client_secret", SecretStr(uuid4().hex))
+    assert client.get("/api/v1/auth/options").json() == {"sso": False, "provider": None}
     provider = oidc_client(client.app.state.settings)
     key = RSAKey.generate_key(2048, private=True)
     metadata = AsyncMock(
@@ -304,6 +305,7 @@ def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
     exchange = AsyncMock()
     monkeypatch.setattr(provider, "fetch_access_token", exchange)
     monkeypatch.setattr(client.app.state, "oauth", provider)
+    assert client.get("/api/v1/auth/options").json() == {"sso": True, "provider": None}
 
     def start():
         """Start test sign-in and extract the provider redirect parameters.
@@ -377,6 +379,12 @@ def test_oidc_checks_state_nonce_and_identity(client, monkeypatch):
     exchange.return_value = {"id_token": token(nonce), "access_token": uuid4().hex}
     assert callback(state).status_code == 303
     assert client.get("/api/auth/me").json()["display_name"] == name
+
+
+def test_google_is_named_on_the_sign_in_page(client, monkeypatch):
+    monkeypatch.setattr(client.app.state.settings, "oidc_issuer", "https://accounts.google.com")
+    monkeypatch.setattr(client.app.state, "oauth", object())
+    assert client.get("/api/v1/auth/options").json() == {"sso": True, "provider": "Google"}
 
 
 def test_verse_hint_limit_penalty_and_retry(client):

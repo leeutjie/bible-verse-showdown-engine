@@ -102,6 +102,12 @@ jobs:
           'test "$(id -u):$(id -g)" = 10001:10001;
           test ! -w /app;
           test ! -w /app/migrations;
+          test ! -w /app/release;
+          test -s /app/release/compose.yaml;
+          test -s /app/release/compose.production.yaml;
+          test -s /app/release/deploy/Caddyfile;
+          test -s /app/release/deploy/init-postgres.sh;
+          test -s /app/release/deploy/deploy-image.sh;
           package=/app/.venv/lib/python3.14/site-packages/verse_showdown;
           test ! -w "$package/app.py";
           test ! -w "$package";
@@ -141,7 +147,7 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      image: ${{ steps.publish.outputs.image }}
+      release: ${{ steps.publish.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -153,6 +159,8 @@ jobs:
       - name: Push the scanned image to ECR
         id: publish
         env:
+          # A secret, so GitHub hides the number wherever these public logs would show it.
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           AWS_ROLE_ARN: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
           ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
@@ -176,8 +184,9 @@ jobs:
       - name: Deploy the ECR image by digest
         env:
           GH_TOKEN: ${{ github.token }}
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
           AWS_REGION: ${{ vars.AWS_REGION }}
           AWS_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           SSM_INSTANCE_ID: ${{ vars.SSM_INSTANCE_ID }}
-          VERSE_IMAGE: ${{ needs.publish.outputs.image }}
+          VERSE_RELEASE: ${{ needs.publish.outputs.release }}
         run: bash .github/scripts/deploy-image.sh

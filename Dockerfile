@@ -25,6 +25,9 @@ COPY --from=build /app/.venv /app/.venv
 COPY --from=web /web/dist /app/.venv/lib/python3.14/site-packages/verse_showdown/web
 COPY alembic.ini ./
 COPY migrations ./migrations
+# A release brings the files that run it, so the server never needs a checkout.
+COPY compose.yaml compose.production.yaml ./release/
+COPY deploy ./release/deploy
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn", "verse_showdown.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-proxy-headers"]

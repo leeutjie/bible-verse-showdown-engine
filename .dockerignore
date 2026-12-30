@@ -5,6 +5,10 @@
 !src/
 !src/**
 !alembic.ini
+!compose.yaml
+!compose.production.yaml
+!deploy/
+!deploy/**
 !migrations/
 !migrations/**
 !frontend/

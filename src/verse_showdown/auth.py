@@ -29,11 +29,18 @@ from .security import (
 )
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
+# Providers whose name players know. Any other shows as single sign-on.
+PROVIDERS = {"https://accounts.google.com": "Google"}
 
 
 class Credentials(BaseModel):
     username: str = Field(pattern=r"^[a-zA-Z0-9_]{3,32}$")
     password: SecretStr = Field(min_length=1, max_length=128)
+
+
+class SignInOptions(BaseModel):
+    sso: bool
+    provider: str | None = None
 
 
 class Profile(BaseModel):
@@ -55,16 +62,19 @@ def profile(account: Account) -> Profile:
 
 
 @router.get("/options")
-def options(request: Request) -> dict[str, bool]:
+def options(request: Request) -> SignInOptions:
     """Report which sign-in methods are available.
 
     Args:
         request: Request with access to the configured OIDC client.
 
     Returns:
-        Whether single sign-on is enabled.
+        Whether single sign-on is enabled, and the provider's name when players know it.
     """
-    return {"sso": request.app.state.oauth is not None}
+    return SignInOptions(
+        sso=request.app.state.oauth is not None,
+        provider=PROVIDERS.get(request.app.state.settings.oidc_issuer or ""),
+    )
 
 
 @router.post("/signup", status_code=201, dependencies=[Depends(limit_auth)])
