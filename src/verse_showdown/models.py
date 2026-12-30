@@ -39,6 +39,8 @@ class SoloGame(SQLModel, table=True):
     results: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     verse_limit: int = 10
     hint_step: int = 0
+    started_at: int | None = None
+    completed_at: int | None = None
 
 
 class QuoteRoom(SQLModel, table=True):

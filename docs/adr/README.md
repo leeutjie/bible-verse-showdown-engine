@@ -26,5 +26,6 @@
 | [ADR-0021](ADR-0021.md) | Use light and dark playtest palettes based on device preference | Palettes accepted for playtesting. Preference rules updated in [ADR-0022](ADR-0022.md). |
 | [ADR-0022](ADR-0022.md) | Let players switch between light and dark mode | Accepted |
 | [ADR-0023](ADR-0023.md) | Version the HTTP API and make it discoverable | Accepted |
+| [ADR-0024](ADR-0024.md) | Prepare accounts and game records for the public playtest | Accepted |
 
 Use [ADR-0000](ADR-0000.md) for the naming, status and supersession rules. This index shows current status, including any later acceptance or supersession.

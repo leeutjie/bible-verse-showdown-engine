@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import RedirectResponse
 
 from .models import Account
+from .names import random_name
 from .security import (
     DUMMY_HASH,
     HASHER,
@@ -20,6 +21,7 @@ from .security import (
     check_password,
     clear_session_cookie,
     digest,
+    hash_password,
     issue_session,
     limit_auth,
     rate_limit,
@@ -85,7 +87,7 @@ def signup(body: Credentials, request: Request, response: Response, db: Db) -> P
         id=uuid4().hex,
         username=body.username.lower(),
         display_name=body.username,
-        password_hash=HASHER.hash(body.password.get_secret_value()),
+        password_hash=hash_password(body.password.get_secret_value()),
     )
     db.add(account)
     try:
@@ -126,7 +128,7 @@ def login(body: Credentials, request: Request, response: Response, db: Db) -> Pr
         or account.password_hash is None
     ):
         raise HTTPException(401, "Invalid username or password.")
-    replacement_hash = HASHER.hash(password) if HASHER.check_needs_rehash(password_hash) else None
+    replacement_hash = hash_password(password) if HASHER.check_needs_rehash(password_hash) else None
     account = db.exec(
         query.with_for_update().execution_options(populate_existing=True)
     ).one_or_none()
@@ -192,13 +194,15 @@ async def sso(request: Request):
         raise HTTPException(503, "The sign-in provider is unavailable.") from None
 
 
-def complete_sso(request: Request, identity: str, name: str) -> RedirectResponse:
+def complete_sso(request: Request, identity: str) -> RedirectResponse:
     """Find or create the local account for a verified external identity.
+
+    A new account gets a random name, which it also holds as its username. That keeps it
+    different from every other player's name, and no name from the provider is stored.
 
     Args:
         request: Incoming request used to rotate the application session.
         identity: Digest of the verified issuer and subject.
-        name: Display name to store when creating an account.
 
     Returns:
         A redirect to the frontend with the application session cookie.
@@ -207,16 +211,22 @@ def complete_sso(request: Request, identity: str, name: str) -> RedirectResponse
     with Session(request.app.state.database) as db:
         query = select(Account).where(Account.oidc_identity == identity).with_for_update()
         account = db.exec(query).one_or_none()
-        if account is None:
-            account = Account(id=uuid4().hex, oidc_identity=identity, display_name=name)
+        for _ in range(5):
+            if account is not None:
+                break
+            name = random_name()
+            account = Account(
+                id=uuid4().hex, username=name.lower(), oidc_identity=identity, display_name=name
+            )
             db.add(account)
             try:
                 db.flush()
             except IntegrityError:
+                # Either the name is taken or another tab just created this account.
                 db.rollback()
                 account = db.exec(query).one_or_none()
-                if account is None:
-                    raise HTTPException(409, "Please start single sign-on again.") from None
+        if account is None:
+            raise HTTPException(409, "Please start single sign-on again.")
         issue_session(request, response, db, account)
     return response
 
@@ -253,6 +263,4 @@ async def sso_callback(request: Request):
     except AuthlibBaseError, HTTPError, JoseError, ValueError:
         raise HTTPException(400, "Single sign-on could not be completed.") from None
     identity = digest(f"{issuer}\0{subject}")
-    name = claims.get("name")
-    display_name = name.strip()[:60] if isinstance(name, str) else ""
-    return await run_in_threadpool(complete_sso, request, identity, display_name or "Player")
+    return await run_in_threadpool(complete_sso, request, identity)
