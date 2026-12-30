@@ -48,6 +48,10 @@ strong { font-weight: 650; }
 .auth-layout { display: grid; grid-template-columns: 1.15fr 0.85fr; align-items: center; gap: clamp(1.5rem, 5vw, 5rem); }
 .auth-lead p { margin-top: 1.15rem; max-width: 27rem; color: var(--color-muted); font-size: clamp(1rem, 2.5vw, 1.2rem); }
 .auth-panel .button, .auth-panel .text-button { width: 100%; }
+.auth-provider { display: grid; gap: 0.75rem; }
+.auth-provider .muted, .auth-panel form .muted { font-size: 0.9rem; }
+.auth-or { display: flex; align-items: center; gap: 0.75rem; color: var(--color-muted); font-size: 0.9rem; }
+.auth-or::before, .auth-or::after { content: ''; flex: 1; border-top: 1px solid var(--color-border); }
 
 form { display: grid; gap: 0.85rem; justify-items: start; }
 form > p:empty { display: none; }

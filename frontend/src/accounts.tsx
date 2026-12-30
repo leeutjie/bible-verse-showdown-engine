@@ -5,7 +5,7 @@ import type { Account } from './api';
 import { ErrorNotice, Loading, useAction, useResource } from './shared';
 import { rememberSignInPath } from './signInPath';
 
-const accountOptions = (signal: AbortSignal) => api<{ sso: boolean }>('/auth/options', 'GET', undefined, signal);
+const accountOptions = (signal: AbortSignal) => api<{ sso: boolean; provider: string | null }>('/auth/options', 'GET', undefined, signal);
 
 export function SignIn({ onSignedIn }: { onSignedIn: (account: Account) => void }) {
   const { data: options, error: optionsError, retry } = useResource(accountOptions);
@@ -36,18 +36,24 @@ export function SignIn({ onSignedIn }: { onSignedIn: (account: Account) => void 
     </div>
     <section className="panel auth-panel" aria-labelledby="auth-title">
       <h2 id="auth-title">{mode === 'login' ? 'Sign in' : 'Create an account'}</h2>
-      <form onSubmit={submit}>
+      {!options && !optionsError && <Loading error="" />}
+      {options?.sso && <div className="auth-provider">
+        <button className="button" disabled={busy} type="button" onClick={() => void run(async () => {
+          const { authorization_url } = await api<{ authorization_url: string }>('/auth/sso', 'POST', {});
+          rememberSignInPath();
+          window.location.assign(authorization_url);
+        })}>{options.provider ? `Continue with ${options.provider}` : 'Continue with single sign-on'}</button>
+        <p className="muted">You play under a random name. The game never sees your real name or email address.</p>
+        <p className="auth-or">or use a password</p>
+      </div>}
+      {(options || optionsError) && <form onSubmit={submit}>
         <label htmlFor="username">Username</label>
         <input id="username" name="username" required disabled={busy} pattern="[A-Za-z0-9_]{3,32}" maxLength={32} autoComplete="username" />
         <label htmlFor="password">Password</label>
         <input id="password" name="password" type="password" required disabled={busy} maxLength={128} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
-        <button className="button" disabled={busy}>{mode === 'login' ? 'Sign in' : 'Create account'}</button>
-      </form>
-      {options?.sso && <button className="button secondary" disabled={busy} type="button" onClick={() => void run(async () => {
-        const { authorization_url } = await api<{ authorization_url: string }>('/auth/sso', 'POST', {});
-        rememberSignInPath();
-        window.location.assign(authorization_url);
-      })}>Single sign-on</button>}
+        {mode === 'signup' && <p className="muted">Keep your password somewhere safe. A forgotten one can't be reset.</p>}
+        <button className={options?.sso ? 'button secondary' : 'button'} disabled={busy}>{mode === 'login' ? 'Sign in' : 'Create account'}</button>
+      </form>}
       <button className="text-button" type="button" disabled={busy} onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}>
         {mode === 'login' ? 'Create an account' : 'Use an existing account'}
       </button>
